@@ -1,0 +1,61 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run build"
+      ]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "/firebase-messaging-sw.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "chatapp1-a4709",
+          "appId": "1:856474029380:android:a1666b484b443b0e259b11",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "chatapp1-a4709",
+          "configurations": {
+            "android": "1:856474029380:android:a1666b484b443b0e259b11",
+            "ios": "1:856474029380:ios:fa289cd882afd0f1259b11",
+            "web": "1:856474029380:web:815bc32e09219016259b11",
+            "windows": "1:856474029380:web:52e306929f044da3259b11"
+          }
+        }
+      }
+    }
+  }
+}

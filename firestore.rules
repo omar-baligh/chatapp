@@ -1,0 +1,111 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Allow authenticated users to read & write user profiles & friends subcollection
+    match /Users/{userId} {
+      allow read, write: if request.auth != null;
+
+      match /friends/{friendId} {
+        allow read, write: if request.auth != null;
+      }
+
+    }
+
+    match /friend_requests/{requestId} {
+      allow read: if request.auth != null &&
+        (request.auth.uid == resource.data.senderId ||
+         request.auth.uid == resource.data.receiverId);
+
+      allow create: if request.auth != null &&
+        request.resource.data.keys().hasOnly([
+          'senderId',
+          'senderName',
+          'senderEmail',
+          'receiverId',
+          'receiverName',
+          'receiverEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'senderId',
+          'senderName',
+          'senderEmail',
+          'receiverId',
+          'receiverName',
+          'receiverEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        request.resource.data.senderId == request.auth.uid &&
+        request.resource.data.receiverId is string &&
+        request.resource.data.receiverId != request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdAt == request.time;
+
+      allow update: if request.auth != null &&
+        request.auth.uid == resource.data.receiverId &&
+        resource.data.status == 'pending' &&
+        request.resource.data.senderId == resource.data.senderId &&
+        request.resource.data.receiverId == resource.data.receiverId &&
+        request.resource.data.senderName == resource.data.senderName &&
+        request.resource.data.senderEmail == resource.data.senderEmail &&
+        request.resource.data.receiverName == resource.data.receiverName &&
+        request.resource.data.receiverEmail == resource.data.receiverEmail &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.status in ['accepted', 'declined'];
+
+      allow delete: if false;
+    }
+
+    // Allow authenticated users to read & write chat rooms & group messages
+    match /chat_rooms/{chatRoomId} {
+      allow read, write: if request.auth != null;
+
+      match /messages/{messageId} {
+        allow read, write: if request.auth != null;
+      }
+    }
+
+    // Secure Call Signaling Collection
+    match /calls/{callId} {
+      allow read: if request.auth != null &&
+        (request.auth.uid == resource.data.callerId ||
+         request.auth.uid == resource.data.receiverId ||
+         request.auth.uid in resource.data.participants);
+
+      allow create: if request.auth != null &&
+        request.auth.uid == request.resource.data.callerId &&
+        request.resource.data.callerId != request.resource.data.receiverId &&
+        request.resource.data.status == 'ringing' &&
+        request.resource.data.participants is list &&
+        request.resource.data.participants.size() == 2 &&
+        request.resource.data.callerId in request.resource.data.participants &&
+        request.resource.data.receiverId in request.resource.data.participants &&
+        request.resource.data.roomName == 'call_' + callId;
+
+      allow update: if request.auth != null &&
+        (request.auth.uid == resource.data.callerId ||
+         request.auth.uid == resource.data.receiverId ||
+         request.auth.uid in resource.data.participants) &&
+        request.resource.data.callerId == resource.data.callerId &&
+        request.resource.data.receiverId == resource.data.receiverId &&
+        request.resource.data.conversationId == resource.data.conversationId &&
+        request.resource.data.roomName == resource.data.roomName &&
+        request.resource.data.callType == resource.data.callType &&
+        request.resource.data.participants == resource.data.participants &&
+        (
+          (resource.data.status == 'ringing' &&
+           request.auth.uid == resource.data.callerId &&
+           request.resource.data.status == 'cancelled') ||
+          (resource.data.status == 'ringing' &&
+           request.auth.uid == resource.data.receiverId &&
+           request.resource.data.status in ['accepted', 'rejected']) ||
+          (resource.data.status in ['ringing', 'accepted'] &&
+           request.resource.data.status == 'ended')
+        );
+    }
+  }
+}
