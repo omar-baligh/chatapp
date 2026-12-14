@@ -117,7 +117,11 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
                     const SizedBox(height: 8),
                     Text(
                       widget.call.callType == CallType.video
-                          ? 'Incoming video call'
+                          ? widget.call.isGroupCall
+                                ? 'Incoming group video call · ${widget.call.receiverName}'
+                                : 'Incoming video call'
+                          : widget.call.isGroupCall
+                          ? 'Incoming group audio call · ${widget.call.receiverName}'
                           : 'Incoming audio call',
                       style: const TextStyle(color: Colors.white70),
                     ),

@@ -1,0 +1,14 @@
+project_id = "chatapp1-calls"
+
+[auth.third_party.firebase]
+enabled = true
+project_id = "chatapp1-a4709"
+
+[functions.create-call]
+verify_jwt = false
+
+[functions.livekit-token]
+verify_jwt = false
+
+[functions.dispatch-fcm]
+verify_jwt = false

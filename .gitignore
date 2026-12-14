@@ -54,3 +54,5 @@ android/local.properties
 **/.env.*
 !**/.env.example
 **/service-account*.json
+**/serviceAccount*.json
+/supabase/.temp/

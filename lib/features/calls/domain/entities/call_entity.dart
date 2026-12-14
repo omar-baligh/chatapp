@@ -4,7 +4,10 @@ class CallEntity {
   final String callId;
   final String callerId;
   final String receiverId;
+  final List<String> receiverIds;
   final String conversationId;
+  final String? groupId;
+  final bool isGroupCall;
   final String roomName;
   final CallType callType;
   final CallStatus status;
@@ -18,12 +21,17 @@ class CallEntity {
   final String receiverName;
   final String? receiverPhoto;
   final List<String> participants;
+  final List<String> acceptedParticipantIds;
+  final List<String> declinedParticipantIds;
 
   const CallEntity({
     required this.callId,
     required this.callerId,
     required this.receiverId,
+    this.receiverIds = const [],
     required this.conversationId,
+    this.groupId,
+    this.isGroupCall = false,
     required this.roomName,
     required this.callType,
     required this.status,
@@ -37,13 +45,18 @@ class CallEntity {
     required this.receiverName,
     this.receiverPhoto,
     required this.participants,
+    this.acceptedParticipantIds = const [],
+    this.declinedParticipantIds = const [],
   });
 
   CallEntity copyWith({
     String? callId,
     String? callerId,
     String? receiverId,
+    List<String>? receiverIds,
     String? conversationId,
+    String? groupId,
+    bool? isGroupCall,
     String? roomName,
     CallType? callType,
     CallStatus? status,
@@ -57,12 +70,17 @@ class CallEntity {
     String? receiverName,
     String? receiverPhoto,
     List<String>? participants,
+    List<String>? acceptedParticipantIds,
+    List<String>? declinedParticipantIds,
   }) {
     return CallEntity(
       callId: callId ?? this.callId,
       callerId: callerId ?? this.callerId,
       receiverId: receiverId ?? this.receiverId,
+      receiverIds: receiverIds ?? this.receiverIds,
       conversationId: conversationId ?? this.conversationId,
+      groupId: groupId ?? this.groupId,
+      isGroupCall: isGroupCall ?? this.isGroupCall,
       roomName: roomName ?? this.roomName,
       callType: callType ?? this.callType,
       status: status ?? this.status,
@@ -76,6 +94,10 @@ class CallEntity {
       receiverName: receiverName ?? this.receiverName,
       receiverPhoto: receiverPhoto ?? this.receiverPhoto,
       participants: participants ?? this.participants,
+      acceptedParticipantIds:
+          acceptedParticipantIds ?? this.acceptedParticipantIds,
+      declinedParticipantIds:
+          declinedParticipantIds ?? this.declinedParticipantIds,
     );
   }
 }

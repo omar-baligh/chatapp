@@ -88,6 +88,8 @@ class _OutgoingCallPageState extends State<OutgoingCallPage> {
                     Text(
                       _accepted
                           ? 'Call accepted. Connecting...'
+                          : widget.call.isGroupCall
+                          ? 'Calling group...'
                           : widget.call.callType == CallType.video
                           ? 'Video calling...'
                           : 'Calling...',

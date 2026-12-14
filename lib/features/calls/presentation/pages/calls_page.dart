@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -42,6 +43,60 @@ class _CallsPageState extends State<CallsPage> {
         conversationId: 'direct_$receiverId',
       ),
     );
+  }
+
+  Future<void> _redialGroupCall(CallEntity call) async {
+    final groupId = call.groupId;
+    final currentUserId = _currentUserId;
+    if (groupId == null || currentUserId == null) return;
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('chat_rooms')
+          .doc(groupId)
+          .get();
+      final data = snapshot.data();
+      final members = List<String>.from(data?['participants'] ?? const []);
+      if (!snapshot.exists ||
+          data?['type'] != 'group' ||
+          !members.contains(currentUserId)) {
+        throw Exception('You are no longer a member of this group.');
+      }
+
+      final receiverIds = members
+          .where((id) => id != currentUserId)
+          .toSet()
+          .toList();
+      final groupName = (data?['groupName'] as String?)?.trim();
+      final receiverName = groupName?.isNotEmpty == true
+          ? groupName!
+          : call.receiverName;
+      final event = call.callType == CallType.video
+          ? StartVideoCall(
+              receiverId: '',
+              receiverName: receiverName,
+              conversationId: groupId,
+              receiverIds: receiverIds,
+              groupId: groupId,
+            )
+          : StartAudioCall(
+              receiverId: '',
+              receiverName: receiverName,
+              conversationId: groupId,
+              receiverIds: receiverIds,
+              groupId: groupId,
+            );
+      if (!mounted) return;
+      context.read<CallBloc>().add(event);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', '')),
+          ),
+        );
+      }
+    }
   }
 
   void _showNewCallModal() {
@@ -230,11 +285,19 @@ class _CallsPageState extends State<CallsPage> {
             itemBuilder: (context, index) {
               final call = calls[index];
               final isOutgoing = call.callerId == currentUserId;
-              final contactName = isOutgoing
+              final contactName = call.isGroupCall
+                  ? call.receiverName
+                  : isOutgoing
                   ? call.receiverName
                   : call.callerName;
-              final contactId = isOutgoing ? call.receiverId : call.callerId;
-              final contactPhoto = isOutgoing
+              final contactId = call.isGroupCall
+                  ? call.groupId ?? ''
+                  : isOutgoing
+                  ? call.receiverId
+                  : call.callerId;
+              final contactPhoto = call.isGroupCall
+                  ? null
+                  : isOutgoing
                   ? call.receiverPhoto
                   : call.callerPhoto;
 
@@ -310,13 +373,17 @@ class _CallsPageState extends State<CallsPage> {
                   ),
                   trailing: IconButton(
                     icon: Icon(
-                      call.callType == CallType.video
+                      call.isGroupCall
+                          ? Icons.groups
+                          : call.callType == CallType.video
                           ? Icons.videocam
                           : Icons.call,
                       color: const Color(0xFF245A46),
                     ),
                     onPressed: () {
-                      if (call.callType == CallType.video) {
+                      if (call.isGroupCall) {
+                        _redialGroupCall(call);
+                      } else if (call.callType == CallType.video) {
                         _startVideoCall(contactId, contactName, contactPhoto);
                       } else {
                         _startAudioCall(contactId, contactName, contactPhoto);

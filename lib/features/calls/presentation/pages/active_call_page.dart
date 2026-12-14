@@ -37,6 +37,10 @@ class ActiveCallPage extends StatelessWidget {
   RemoteVideoTrack? get _remoteVideoTrack {
     final participant = _remoteParticipant;
     if (participant == null) return null;
+    return _remoteVideoTrackFor(participant);
+  }
+
+  RemoteVideoTrack? _remoteVideoTrackFor(RemoteParticipant participant) {
     for (final publication in participant.videoTrackPublications) {
       if (publication.track is RemoteVideoTrack) {
         return publication.track as RemoteVideoTrack;
@@ -95,7 +99,9 @@ class ActiveCallPage extends StatelessWidget {
     bool microphoneEnabled,
     bool reconnecting,
   ) {
-    final participantName = call.callerId == room.localParticipant?.identity
+    final participantName = call.isGroupCall
+        ? call.receiverName
+        : call.callerId == room.localParticipant?.identity
         ? call.receiverName
         : call.callerName;
     final photo = call.callerId == room.localParticipant?.identity
@@ -134,7 +140,11 @@ class ActiveCallPage extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          reconnecting ? 'Reconnecting...' : _formatDuration(duration),
+          reconnecting
+              ? 'Reconnecting...'
+              : call.isGroupCall
+              ? '${room.remoteParticipants.length + 1} participants · ${_formatDuration(duration)}'
+              : _formatDuration(duration),
           style: const TextStyle(color: Colors.white70),
         ),
         const Spacer(),
@@ -151,6 +161,45 @@ class ActiveCallPage extends StatelessWidget {
   ) {
     final remoteTrack = _remoteVideoTrack;
     final localTrack = _localVideoTrack;
+    if (call.isGroupCall) {
+      final remoteParticipants = room.remoteParticipants.values.toList();
+      final columns = remoteParticipants.length < 2 ? 1 : 2;
+      return Column(
+        children: [
+          Expanded(
+            child: GridView.count(
+              padding: const EdgeInsets.all(8),
+              crossAxisCount: columns,
+              children: [
+                _buildVideoTile(
+                  'You',
+                  localTrack != null && cameraEnabled
+                      ? VideoTrackRenderer(localTrack, fit: VideoViewFit.cover)
+                      : const Icon(
+                          Icons.videocam_off,
+                          color: Colors.white54,
+                          size: 36,
+                        ),
+                ),
+                for (final participant in remoteParticipants)
+                  _buildVideoTile(
+                    participant.identity,
+                    _remoteVideoWidget(participant),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              '${call.receiverName} · ${_formatDuration(duration)}',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+          _buildControls(context, microphoneEnabled, true, cameraEnabled),
+        ],
+      );
+    }
 
     return Column(
       children: [
@@ -239,6 +288,8 @@ class ActiveCallPage extends StatelessWidget {
     bool showVideoControls,
     bool cameraEnabled,
   ) {
+    final isLeavingGroup =
+        call.isGroupCall && call.callerId != room.localParticipant?.identity;
     return Container(
       height: 126,
       alignment: Alignment.topCenter,
@@ -271,7 +322,7 @@ class ActiveCallPage extends StatelessWidget {
           ],
           _controlButton(
             icon: Icons.call_end,
-            label: 'End',
+            label: isLeavingGroup ? 'Leave' : 'End',
             backgroundColor: Colors.red,
             foregroundColor: Colors.white,
             onPressed: () {
@@ -308,5 +359,42 @@ class ActiveCallPage extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  Widget _buildVideoTile(String label, Widget media) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            color: const Color(0xFF26352D),
+            child: Center(child: media),
+          ),
+          Positioned(
+            left: 8,
+            right: 8,
+            bottom: 8,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _remoteVideoWidget(RemoteParticipant participant) {
+    final track = _remoteVideoTrackFor(participant);
+    if (track == null) {
+      return const Icon(Icons.person, color: Colors.white54, size: 36);
+    }
+    return VideoTrackRenderer(track, fit: VideoViewFit.cover);
   }
 }

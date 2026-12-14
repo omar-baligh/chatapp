@@ -1,5 +1,7 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'dart:async';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../services/supabase_service.dart';
 import '../../domain/entities/call_status.dart';
 import '../models/call_model.dart';
 
@@ -19,14 +21,11 @@ abstract class CallRemoteDataSource {
 }
 
 class CallRemoteDataSourceImpl implements CallRemoteDataSource {
-  final FirebaseFirestore _firestore;
-  final FirebaseFunctions _functions;
+  final SupabaseClient? supabaseClient;
 
-  CallRemoteDataSourceImpl({
-    FirebaseFirestore? firestore,
-    FirebaseFunctions? functions,
-  }) : _firestore = firestore ?? FirebaseFirestore.instance,
-       _functions = functions ?? FirebaseFunctions.instance;
+  CallRemoteDataSourceImpl({this.supabaseClient});
+
+  SupabaseClient get _client => supabaseClient ?? SupabaseService.client;
 
   @override
   Future<({String serverUrl, String token, String roomName})>
@@ -34,12 +33,11 @@ class CallRemoteDataSourceImpl implements CallRemoteDataSource {
     required String callId,
     required String roomName,
   }) async {
-    final callable = _functions.httpsCallable('generateLiveKitToken');
-    final result = await callable.call<Map<String, dynamic>>({
-      'callId': callId,
-      'roomName': roomName,
-    });
-    final data = Map<String, dynamic>.from(result.data);
+    final response = await _client.functions.invoke(
+      'livekit-token',
+      body: {'callId': callId, 'roomName': roomName},
+    );
+    final data = _responseMap(response.data, 'LiveKit credentials');
     final serverUrl = data['serverUrl'] as String?;
     final token = data['token'] as String?;
     final returnedRoomName = data['roomName'] as String?;
@@ -48,169 +46,113 @@ class CallRemoteDataSourceImpl implements CallRemoteDataSource {
         token == null ||
         token.isEmpty ||
         returnedRoomName != roomName) {
-      throw Exception('Invalid LiveKit credentials returned by the server.');
+      throw const FormatException(
+        'Invalid LiveKit credentials returned by Supabase.',
+      );
     }
     return (serverUrl: serverUrl, token: token, roomName: roomName);
   }
 
   @override
   Future<CallModel> createCallRecord(CallModel callModel) async {
-    final docRef = callModel.callId.isEmpty
-        ? _firestore.collection('calls').doc()
-        : _firestore.collection('calls').doc(callModel.callId);
-    final data = callModel.toMap();
-    data['roomName'] = 'call_${docRef.id}';
-    data['createdAt'] = FieldValue.serverTimestamp();
-    data['updatedAt'] = FieldValue.serverTimestamp();
-
-    await docRef.set(data);
-    final snapshot = await docRef.get();
-    return CallModel.fromFirestore(snapshot);
+    final response = await _client.functions.invoke(
+      'create-call',
+      body: callModel.toMap(),
+    );
+    final call = CallModel.fromMap(
+      _responseMap(response.data, 'Created call record'),
+    );
+    unawaited(
+      SupabaseService.dispatchFcmNotification({
+        'type': 'incoming_call',
+        'callId': call.callId,
+      }),
+    );
+    return call;
   }
 
   @override
   Future<void> acceptCall(String callId) async {
-    final docRef = _firestore.collection('calls').doc(callId);
-
-    return _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) {
-        throw Exception('Call record not found.');
-      }
-
-      final data = snapshot.data();
-      final currentStatus = data?['status'] as String?;
-
-      if (currentStatus != 'ringing') {
-        throw Exception(
-          'Call cannot be accepted because it is no longer ringing.',
-        );
-      }
-
-      transaction.update(docRef, {
-        'status': CallStatus.accepted.toShortString(),
-        'acceptedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
+    await _client.rpc('accept_call', params: {'p_call_id': callId});
   }
 
   @override
   Future<void> rejectCall(String callId) async {
-    final docRef = _firestore.collection('calls').doc(callId);
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('Call record not found.');
-      if (snapshot.data()?['status'] != 'ringing') {
-        throw Exception('Call is no longer ringing.');
-      }
-      transaction.update(docRef, {
-        'status': CallStatus.rejected.toShortString(),
-        'endedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
+    await _client.rpc('decline_call', params: {'p_call_id': callId});
   }
 
   @override
   Future<void> cancelCall(String callId) async {
-    final docRef = _firestore.collection('calls').doc(callId);
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('Call record not found.');
-      if (snapshot.data()?['status'] != 'ringing') {
-        throw Exception('Call can no longer be cancelled.');
-      }
-      transaction.update(docRef, {
-        'status': CallStatus.cancelled.toShortString(),
-        'endedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
+    await _client.rpc('cancel_call', params: {'p_call_id': callId});
   }
 
   @override
   Future<void> endCall(String callId, {int? durationSeconds}) async {
-    final docRef = _firestore.collection('calls').doc(callId);
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('Call record not found.');
-      final status = snapshot.data()?['status'] as String?;
-      if (status == 'ended' ||
-          status == 'rejected' ||
-          status == 'cancelled' ||
-          status == 'missed') {
-        return;
-      }
-      final Map<String, dynamic> updateData = {
-        'status': CallStatus.ended.toShortString(),
-        'endedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-      if (durationSeconds != null && durationSeconds >= 0) {
-        updateData['durationSeconds'] = durationSeconds;
-      }
-      transaction.update(docRef, updateData);
-    });
+    await _client.rpc(
+      'end_call',
+      params: {'p_call_id': callId, 'p_duration_seconds': durationSeconds},
+    );
   }
 
   @override
   Future<void> markCallMissed(String callId) async {
-    final docRef = _firestore.collection('calls').doc(callId);
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) return;
-      if (snapshot.data()?['status'] != 'ringing') return;
-      transaction.update(docRef, {
-        'status': CallStatus.missed.toShortString(),
-        'endedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
+    await _client.rpc('mark_call_missed', params: {'p_call_id': callId});
   }
 
   @override
   Stream<List<CallModel>> listenToIncomingCalls(String currentUserId) {
-    return _firestore
-        .collection('calls')
-        .where('receiverId', isEqualTo: currentUserId)
-        .where('status', isEqualTo: CallStatus.ringing.toShortString())
-        .snapshots()
-        .map(
-          (snapshot) =>
-              snapshot.docs.map((doc) => CallModel.fromFirestore(doc)).toList(),
-        );
+    return _client.from('calls').stream(primaryKey: ['id'], private: true).map((
+      rows,
+    ) {
+      final calls = rows
+          .map(CallModel.fromMap)
+          .where(
+            (call) =>
+                call.receiverIds.contains(currentUserId) &&
+                (call.status == CallStatus.ringing ||
+                    (call.isGroupCall && call.status == CallStatus.accepted)) &&
+                !call.acceptedParticipantIds.contains(currentUserId) &&
+                !call.declinedParticipantIds.contains(currentUserId),
+          )
+          .toList();
+      calls.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return calls;
+    });
   }
 
   @override
   Stream<List<CallModel>> getCallHistory(String currentUserId) {
-    return _firestore
-        .collection('calls')
-        .where('participants', arrayContains: currentUserId)
-        .snapshots()
-        .map((snapshot) {
-      final list =
-          snapshot.docs.map((doc) => CallModel.fromFirestore(doc)).toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
+    return _client.from('calls').stream(primaryKey: ['id'], private: true).map((
+      rows,
+    ) {
+      final calls = rows.map(CallModel.fromMap).toList();
+      calls.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return calls;
     });
   }
 
   @override
   Stream<CallModel?> listenToCallState(String callId) {
-    return _firestore
-        .collection('calls')
-        .doc(callId)
-        .snapshots()
-        .map(
-          (snapshot) =>
-              snapshot.exists ? CallModel.fromFirestore(snapshot) : null,
-        );
+    return _client
+        .from('calls')
+        .stream(primaryKey: ['id'], private: true)
+        .eq('id', callId)
+        .map((rows) => rows.isEmpty ? null : CallModel.fromMap(rows.first));
   }
 
   @override
   Future<CallModel?> getCallRecord(String callId) async {
-    final snapshot = await _firestore.collection('calls').doc(callId).get();
-    return snapshot.exists ? CallModel.fromFirestore(snapshot) : null;
+    final row = await _client
+        .from('calls')
+        .select()
+        .eq('id', callId)
+        .maybeSingle();
+    return row == null ? null : CallModel.fromMap(row);
+  }
+
+  Map<String, dynamic> _responseMap(Object? response, String description) {
+    if (response is Map<String, dynamic>) return response;
+    if (response is Map) return Map<String, dynamic>.from(response);
+    throw FormatException('$description returned an invalid response.');
   }
 }

@@ -13,6 +13,8 @@ class StartCallUseCase {
     String? receiverPhoto,
     required String conversationId,
     required CallType callType,
+    List<String> receiverIds = const [],
+    String? groupId,
   }) {
     return repository.startCall(
       receiverId: receiverId,
@@ -20,6 +22,8 @@ class StartCallUseCase {
       receiverPhoto: receiverPhoto,
       conversationId: conversationId,
       callType: callType,
+      receiverIds: receiverIds,
+      groupId: groupId,
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../features/calls/data/models/call_model.dart';
 import '../features/calls/domain/entities/call_status.dart';
 import '../features/calls/domain/entities/call_entity.dart';
+import 'supabase_service.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -125,10 +126,22 @@ class PushNotificationService {
       return;
     }
     try {
-      final snapshot = await _firestore.collection('calls').doc(callId).get();
-      if (!snapshot.exists) return;
-      final call = CallModel.fromFirestore(snapshot);
-      if (call.status != CallStatus.ringing) return;
+      final row = await SupabaseService.client
+          .from('calls')
+          .select()
+          .eq('id', callId)
+          .maybeSingle();
+      if (row == null) return;
+      final call = CallModel.fromMap(row);
+      final isActiveGroupCall =
+          call.isGroupCall && call.status == CallStatus.accepted;
+      if (call.status != CallStatus.ringing && !isActiveGroupCall) return;
+      if (_activeUserId == null ||
+          !call.receiverIds.contains(_activeUserId) ||
+          call.acceptedParticipantIds.contains(_activeUserId) ||
+          call.declinedParticipantIds.contains(_activeUserId)) {
+        return;
+      }
 
       onIncomingCall?.call(call);
     } catch (error, stackTrace) {

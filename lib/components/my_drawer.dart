@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../auth/auth_service.dart';
+import '../pages/friend_requests_page.dart';
 import '../pages/profile_page.dart';
 
 class MyDrawer extends StatelessWidget {
@@ -34,6 +35,22 @@ class MyDrawer extends StatelessWidget {
                   title: const Text("H O M E"),
                   leading: const Icon(Icons.home),
                   onTap: () => Navigator.pop(context),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 25.0),
+                child: ListTile(
+                  title: const Text("F R I E N D  R E Q U E S T S"),
+                  leading: const Icon(Icons.person_add_alt_1),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const FriendRequestsPage(),
+                      ),
+                    );
+                  },
                 ),
               ),
               Padding(

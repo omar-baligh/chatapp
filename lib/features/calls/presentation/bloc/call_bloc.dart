@@ -18,6 +18,7 @@ import '../../domain/usecases/start_call_usecase.dart';
 import '../../domain/usecases/switch_camera_usecase.dart';
 import '../../domain/usecases/toggle_camera_usecase.dart';
 import '../../domain/usecases/toggle_microphone_usecase.dart';
+import '../../../../services/call_ringtone_service.dart';
 import 'call_event.dart';
 import 'call_state.dart';
 
@@ -35,6 +36,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
   final ToggleMicrophoneUseCase toggleMicrophoneUseCase;
   final ToggleCameraUseCase toggleCameraUseCase;
   final SwitchCameraUseCase switchCameraUseCase;
+  final CallRingtoneService _ringtoneService;
 
   StreamSubscription<List<CallEntity>>? _incomingSubscription;
   StreamSubscription<CallEntity?>? _activeCallSubscription;
@@ -43,6 +45,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
   Timer? _ringingTimer;
   Room? _room;
   CallEntity? _activeCall;
+  String? _currentUserId;
 
   CallBloc({
     required this.startCallUseCase,
@@ -58,7 +61,17 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     required this.toggleMicrophoneUseCase,
     required this.toggleCameraUseCase,
     required this.switchCameraUseCase,
-  }) : super(const CallInitial()) {
+    CallRingtoneService? ringtoneService,
+  }) : _ringtoneService = ringtoneService ?? CallRingtoneService(),
+       super(const CallInitial()) {
+    unawaited(
+      _ringtoneService.prepareForWeb().catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        addError(error, stackTrace);
+      }),
+    );
     on<StartAudioCall>(_onStartAudioCall);
     on<StartVideoCall>(_onStartVideoCall);
     on<ListenIncomingCalls>(_onListenIncomingCalls);
@@ -81,6 +94,17 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     on<CallDurationTick>(_onCallDurationTick);
   }
 
+  void unlockRingtoneFromUserGesture() {
+    unawaited(
+      _ringtoneService.unlockForWeb().catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        addError(error, stackTrace);
+      }),
+    );
+  }
+
   Future<void> _onStartAudioCall(
     StartAudioCall event,
     Emitter<CallState> emit,
@@ -90,6 +114,8 @@ class CallBloc extends Bloc<CallEvent, CallState> {
       receiverName: event.receiverName,
       receiverPhoto: event.receiverPhoto,
       conversationId: event.conversationId,
+      receiverIds: event.receiverIds,
+      groupId: event.groupId,
       callType: CallType.audio,
       emit: emit,
     );
@@ -104,6 +130,8 @@ class CallBloc extends Bloc<CallEvent, CallState> {
       receiverName: event.receiverName,
       receiverPhoto: event.receiverPhoto,
       conversationId: event.conversationId,
+      receiverIds: event.receiverIds,
+      groupId: event.groupId,
       callType: CallType.video,
       emit: emit,
     );
@@ -114,6 +142,8 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     required String receiverName,
     required String? receiverPhoto,
     required String conversationId,
+    required List<String> receiverIds,
+    required String? groupId,
     required CallType callType,
     required Emitter<CallState> emit,
   }) async {
@@ -130,11 +160,14 @@ class CallBloc extends Bloc<CallEvent, CallState> {
         receiverPhoto: receiverPhoto,
         conversationId: conversationId,
         callType: callType,
+        receiverIds: receiverIds,
+        groupId: groupId,
       );
       _activeCall = call;
       emit(OutgoingCallRinging(call));
       _startRingingTimer(call);
       _watchActiveCall(call.callId);
+      _startRingtone();
     } catch (error) {
       emit(CallFailure(_friendlyError(error)));
     }
@@ -144,27 +177,40 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     ListenIncomingCalls event,
     Emitter<CallState> emit,
   ) {
+    _currentUserId = event.currentUserId;
     _incomingSubscription?.cancel();
-    _incomingSubscription = getIncomingCallsUseCase
-        .execute(event.currentUserId)
-        .listen(
-          (calls) {
-            if (isClosed) return;
-            final activeIncoming = calls.where((call) {
-              final expiresAt = call.expiresAt;
-              return expiresAt == null || expiresAt.isAfter(DateTime.now());
-            }).toList();
+    try {
+      _incomingSubscription = getIncomingCallsUseCase
+          .execute(event.currentUserId)
+          .listen(
+            (calls) {
+              if (isClosed) return;
+              final activeIncoming = calls.where((call) {
+                if (!call.receiverIds.contains(event.currentUserId) ||
+                    call.declinedParticipantIds.contains(event.currentUserId) ||
+                    (!call.isGroupCall && call.status == CallStatus.accepted) ||
+                    call.acceptedParticipantIds.contains(event.currentUserId)) {
+                  return false;
+                }
+                final expiresAt = call.expiresAt;
+                return call.status != CallStatus.ringing ||
+                    expiresAt == null ||
+                    expiresAt.isAfter(DateTime.now());
+              }).toList();
 
-            if (activeIncoming.isEmpty) return;
-            activeIncoming.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-            add(IncomingCallReceived(activeIncoming.first));
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            if (!isClosed) {
-              add(IncomingCallStreamFailed(_friendlyError(error)));
-            }
-          },
-        );
+              if (activeIncoming.isEmpty) return;
+              activeIncoming.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              add(IncomingCallReceived(activeIncoming.first));
+            },
+            onError: (Object error, StackTrace stackTrace) {
+              if (!isClosed) {
+                add(IncomingCallStreamFailed(_friendlyError(error)));
+              }
+            },
+          );
+    } catch (error) {
+      emit(CallFailure(_friendlyError(error)));
+    }
   }
 
   void _onIncomingCallStreamFailed(
@@ -187,7 +233,11 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     }
     _activeCall = event.call;
     emit(IncomingCallRinging(event.call));
-    _startRingingTimer(event.call);
+    if (event.call.status == CallStatus.ringing) {
+      _startRingingTimer(event.call);
+    }
+    _watchActiveCall(event.call.callId);
+    _startRingtone();
   }
 
   void _onCallStateUpdated(CallStateUpdated event, Emitter<CallState> emit) {
@@ -196,23 +246,35 @@ class CallBloc extends Bloc<CallEvent, CallState> {
 
     switch (call.status) {
       case CallStatus.accepted:
-        if (state is! CallConnected) {
+        _ringingTimer?.cancel();
+        _ringingTimer = null;
+        if (call.isGroupCall &&
+            call.callerId != _currentUserId &&
+            !call.acceptedParticipantIds.contains(_currentUserId)) {
+          break;
+        }
+        _stopRingtone();
+        if (state is! CallConnected && state is! CallConnecting) {
           emit(CallConnecting(call));
         }
         break;
       case CallStatus.rejected:
+        _stopRingtone();
         emit(CallRejected(call));
         _cleanupLocalCall();
         break;
       case CallStatus.cancelled:
+        _stopRingtone();
         emit(CallEnded(call, reason: 'Call cancelled'));
         unawaited(_cleanupRoom());
         break;
       case CallStatus.missed:
+        _stopRingtone();
         emit(CallMissed(call));
         _cleanupLocalCall();
         break;
       case CallStatus.ended:
+        _stopRingtone();
         emit(CallEnded(call));
         unawaited(_cleanupRoom());
         break;
@@ -223,6 +285,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
 
   Future<void> _onAcceptCall(AcceptCall event, Emitter<CallState> emit) async {
     if (_activeCall == null || _activeCall!.callId != event.callId) return;
+    _stopRingtone();
     emit(CallLoading(message: 'Accepting call...', call: _activeCall));
     try {
       await acceptCallUseCase.execute(event.callId);
@@ -230,6 +293,10 @@ class CallBloc extends Bloc<CallEvent, CallState> {
       _activeCall = _activeCall!.copyWith(
         status: CallStatus.accepted,
         acceptedAt: DateTime.now(),
+        acceptedParticipantIds: {
+          ..._activeCall!.acceptedParticipantIds,
+          ?_currentUserId,
+        }.toList(),
       );
       emit(CallConnecting(_activeCall!));
     } catch (error) {
@@ -239,6 +306,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
 
   Future<void> _onRejectCall(RejectCall event, Emitter<CallState> emit) async {
     if (_activeCall == null || _activeCall!.callId != event.callId) return;
+    _stopRingtone();
     try {
       await rejectCallUseCase.execute(event.callId);
       emit(CallRejected(_activeCall!, reason: 'Call rejected'));
@@ -250,6 +318,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
 
   Future<void> _onCancelCall(CancelCall event, Emitter<CallState> emit) async {
     if (_activeCall == null || _activeCall!.callId != event.callId) return;
+    _stopRingtone();
     try {
       await cancelCallUseCase.execute(event.callId);
       emit(CallEnded(_activeCall!, reason: 'Call cancelled'));
@@ -265,6 +334,12 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     final duration = state is CallConnected
         ? (state as CallConnected).durationSeconds
         : null;
+    if (_activeCall!.isGroupCall && _activeCall!.callerId != _currentUserId) {
+      emit(CallEnded(_activeCall!, reason: 'Left group call'));
+      await _cleanupRoom();
+      return;
+    }
+    _stopRingtone();
     try {
       await endCallUseCase.execute(event.callId, durationSeconds: duration);
       emit(CallEnded(_activeCall!, reason: 'Call ended'));
@@ -279,6 +354,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     Emitter<CallState> emit,
   ) async {
     if (_room != null) return;
+    _stopRingtone();
     emit(CallConnecting(event.call));
     Room? joinedRoom;
     try {
@@ -398,6 +474,12 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     Emitter<CallState> emit,
   ) {
     if (_activeCall == null) return;
+    if (_activeCall!.isGroupCall) {
+      if (state is CallConnected) {
+        emit((state as CallConnected).copyWith());
+      }
+      return;
+    }
     final callId = _activeCall!.callId;
     emit(CallEnded(_activeCall!, reason: 'Remote participant disconnected'));
     unawaited(_markCallEndedWithoutBlocking(callId));
@@ -422,7 +504,10 @@ class CallBloc extends Bloc<CallEvent, CallState> {
         break;
       case ConnectionState.disconnected:
         emit(CallEnded(_activeCall!, reason: 'Call disconnected'));
-        unawaited(_markCallEndedWithoutBlocking(_activeCall!.callId));
+        if (!_activeCall!.isGroupCall ||
+            _activeCall!.callerId == _currentUserId) {
+          unawaited(_markCallEndedWithoutBlocking(_activeCall!.callId));
+        }
         unawaited(_cleanupRoom());
         break;
       case ConnectionState.connecting:
@@ -435,7 +520,11 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     CallTimeoutExpired event,
     Emitter<CallState> emit,
   ) async {
-    if (_activeCall == null || _activeCall!.callId != event.callId) return;
+    if (_activeCall == null ||
+        _activeCall!.callId != event.callId ||
+        _activeCall!.status != CallStatus.ringing) {
+      return;
+    }
     try {
       await markCallMissedUseCase.execute(event.callId);
       emit(CallMissed(_activeCall!));
@@ -504,6 +593,25 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     });
   }
 
+  void _startRingtone() {
+    unawaited(
+      _ringtoneService.start().catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        addError(error, stackTrace);
+      }),
+    );
+  }
+
+  void _stopRingtone() {
+    unawaited(
+      _ringtoneService.stop().catchError((Object error, StackTrace stackTrace) {
+        addError(error, stackTrace);
+      }),
+    );
+  }
+
   void _startDurationTimer() {
     _durationTimer?.cancel();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -533,6 +641,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
   }
 
   void _cleanupLocalCall() {
+    _stopRingtone();
     _ringingTimer?.cancel();
     _ringingTimer = null;
     _activeCallSubscription?.cancel();
@@ -557,6 +666,7 @@ class CallBloc extends Bloc<CallEvent, CallState> {
     if (_room != null) {
       await leaveLiveKitRoomUseCase.execute(_room!);
     }
+    await _ringtoneService.dispose();
     return super.close();
   }
 }

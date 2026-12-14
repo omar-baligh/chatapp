@@ -10,6 +10,8 @@ import '../services/chat_service.dart';
 import '../services/presence_service.dart';
 import '../services/push_notification_service.dart';
 import 'chat_page.dart';
+import 'friend_requests_page.dart';
+import 'profile_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -633,10 +635,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       color: titleColor,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Friend Requests',
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const FriendRequestsPage(),
+                        ),
+                      );
+                    },
+                    icon: Icon(
+                      Icons.person_add_alt_1_outlined,
+                      color: titleColor,
+                    ),
+                  ),
                   Builder(
-                    builder: (drawerContext) => InkWell(
-                      onTap: () => Scaffold.of(drawerContext).openDrawer(),
+                    builder: (drawerContext) => IconButton(
+                      tooltip: 'Open menu',
+                      onPressed: () => Scaffold.of(drawerContext).openDrawer(),
+                      icon: const Icon(Icons.menu),
+                      color: titleColor,
+                    ),
+                  ),
+                  Builder(
+                    builder: (avatarContext) => InkWell(
+                      onTap: () => Navigator.of(avatarContext).push(
+                        MaterialPageRoute(
+                          builder: (context) => const ProfilePage(),
+                        ),
+                      ),
                       customBorder: const CircleBorder(),
                       child: CircleAvatar(
                         radius: 22,

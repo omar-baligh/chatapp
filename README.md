@@ -18,15 +18,24 @@ samples, guidance on mobile development, and a full API reference.
 
 ## Message notifications and presence
 
-The app stores FCM device tokens in `Users/{uid}.fcmTokens`. A Cloud Function
-sends a push notification when a direct or group message is created. Foreground
-messages appear as an in-app notification. The chat header shows a contact's
-online state; heartbeats mark abandoned sessions offline after two minutes.
+The app stores FCM device tokens in `Users/{uid}.fcmTokens`. A Supabase Edge
+Function dispatches a push notification after a direct/group message is created.
+Foreground messages appear as an in-app notification. The chat header shows a
+contact's online state; heartbeats mark abandoned sessions offline after two
+minutes.
 
 To enable push notifications:
 
 1. Enable Cloud Messaging for the Firebase project and configure APNs for iOS.
-2. Deploy the message trigger with the Firebase CLI from the project root:
-   `firebase deploy --only functions --project chatapp1-a4709`
-3. Cloud Functions deployment requires the Firebase project to be on the
-   Blaze plan. Android users are prompted to allow notifications at runtime.
+2. Deploy the Supabase `dispatch-fcm` Edge Function as documented in
+   [SUPABASE_SETUP.md](SUPABASE_SETUP.md). Firebase Messaging remains the client
+   SDK; only server-side dispatch moves to Supabase.
+3. Android users are prompted to allow notifications at runtime.
+
+## Friend requests
+
+Friend requests are stored in Firestore's `friend_requests` collection with
+`senderId`, `receiverId`, and a `status`. Open **Friend Requests** from the
+home drawer to view pending requests in separate **Received** and **Sent**
+tabs. Received requests can be accepted or declined; accepting adds both users
+to each other's `Users/{uid}/friends` subcollection.

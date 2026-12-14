@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/message.dart';
+import 'supabase_service.dart';
 
 class ChatService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -289,11 +292,35 @@ class ChatService {
   // Stream of pending incoming friend requests for the current user
   Stream<List<Map<String, dynamic>>> getIncomingFriendRequestsStream() {
     final uid = _auth.currentUser?.uid;
-    if (uid == null) return Stream.value([]);
+    if (uid == null) {
+      return _auth.authStateChanges().asyncExpand((user) {
+        if (user == null) return Stream.value([]);
+        return _friendRequestsStreamForUser(user.uid, isIncoming: true);
+      });
+    }
 
+    return _friendRequestsStreamForUser(uid, isIncoming: true);
+  }
+
+  Stream<List<Map<String, dynamic>>> getOutgoingFriendRequestsStream() {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) {
+      return _auth.authStateChanges().asyncExpand((user) {
+        if (user == null) return Stream.value([]);
+        return _friendRequestsStreamForUser(user.uid, isIncoming: false);
+      });
+    }
+
+    return _friendRequestsStreamForUser(uid, isIncoming: false);
+  }
+
+  Stream<List<Map<String, dynamic>>> _friendRequestsStreamForUser(
+    String uid, {
+    required bool isIncoming,
+  }) {
     return _firestore
         .collection("friend_requests")
-        .where("receiverId", isEqualTo: uid)
+        .where(isIncoming ? "receiverId" : "senderId", isEqualTo: uid)
         .where("status", isEqualTo: "pending")
         .snapshots()
         .map((snapshot) {
@@ -416,7 +443,7 @@ class ChatService {
     final String currentUserID = _auth.currentUser!.uid;
     final String currentUserEmail = _auth.currentUser!.email!;
     final Timestamp timestamp = Timestamp.now();
-    _ensureDirectChatRoom(currentUserID, receiverID);
+    await _ensureDirectChatRoom(currentUserID, receiverID);
 
     Message newMessage = Message(
       senderID: currentUserID,
@@ -430,11 +457,18 @@ class ChatService {
     ids.sort();
     String chatRoomID = ids.join('_');
 
-    await _firestore
+    final messageRef = await _firestore
         .collection("chat_rooms")
         .doc(chatRoomID)
         .collection("messages")
         .add(newMessage.toMap());
+    unawaited(
+      SupabaseService.dispatchFcmNotification({
+        'type': 'new_message',
+        'chatRoomId': chatRoomID,
+        'messageId': messageRef.id,
+      }),
+    );
   }
 
   Future<void> sendGroupMessage(String chatRoomId, String message) async {
@@ -470,11 +504,18 @@ class ChatService {
       timestamp: Timestamp.now(),
     );
 
-    await _firestore
+    final messageRef = await _firestore
         .collection("chat_rooms")
         .doc(chatRoomId)
         .collection("messages")
         .add({...newMessage.toMap(), 'senderName': senderName});
+    unawaited(
+      SupabaseService.dispatchFcmNotification({
+        'type': 'new_message',
+        'chatRoomId': chatRoomId,
+        'messageId': messageRef.id,
+      }),
+    );
   }
 
   Stream<QuerySnapshot> getMessages(String userID, String otherUserID) {

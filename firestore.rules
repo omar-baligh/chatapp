@@ -71,20 +71,112 @@ service cloud.firestore {
 
     // Secure Call Signaling Collection
     match /calls/{callId} {
+      function validGroupCall() {
+        let groupPath = /databases/$(database)/documents/chat_rooms/$(request.resource.data.groupId);
+        return request.resource.data.groupId is string &&
+          exists(groupPath) &&
+          get(groupPath).data.type == 'group' &&
+          get(groupPath).data.participants is list &&
+          request.auth.uid in get(groupPath).data.participants &&
+          get(groupPath).data.participants.hasAll(request.resource.data.receiverIds);
+      }
+
+      function validGroupInvitationUpdate() {
+        return resource.data.isGroupCall == true &&
+          request.auth.uid in resource.data.receiverIds &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'acceptedParticipantIds',
+            'declinedParticipantIds',
+            'acceptedAt',
+            'updatedAt'
+          ]) &&
+          request.resource.data.callerId == resource.data.callerId &&
+          request.resource.data.receiverId == resource.data.receiverId &&
+          request.resource.data.receiverIds == resource.data.receiverIds &&
+          request.resource.data.groupId == resource.data.groupId &&
+          request.resource.data.conversationId == resource.data.conversationId &&
+          request.resource.data.roomName == resource.data.roomName &&
+          request.resource.data.callType == resource.data.callType &&
+          request.resource.data.participants == resource.data.participants &&
+          request.resource.data.acceptedParticipantIds is list &&
+          request.resource.data.declinedParticipantIds is list &&
+          (
+            (
+              resource.data.status in ['ringing', 'accepted'] &&
+              request.resource.data.status == 'accepted' &&
+              !(request.auth.uid in resource.data.declinedParticipantIds) &&
+              request.resource.data.acceptedParticipantIds.hasAll(
+                resource.data.acceptedParticipantIds
+              ) &&
+              request.resource.data.acceptedParticipantIds.hasAll([
+                request.auth.uid
+              ]) &&
+              request.resource.data.acceptedParticipantIds.size() ==
+                resource.data.acceptedParticipantIds.size() +
+                  (request.auth.uid in resource.data.acceptedParticipantIds ? 0 : 1) &&
+              request.resource.data.declinedParticipantIds ==
+                resource.data.declinedParticipantIds &&
+              request.resource.data.updatedAt == request.time &&
+              (
+                resource.data.status == 'ringing'
+                  ? request.resource.data.acceptedAt == request.time
+                  : request.resource.data.acceptedAt == resource.data.acceptedAt
+              )
+            ) ||
+            (
+              resource.data.status in ['ringing', 'accepted'] &&
+              request.resource.data.status == resource.data.status &&
+              request.resource.data.acceptedParticipantIds ==
+                resource.data.acceptedParticipantIds &&
+              request.resource.data.declinedParticipantIds.hasAll(
+                resource.data.declinedParticipantIds
+              ) &&
+              request.resource.data.declinedParticipantIds.hasAll([
+                request.auth.uid
+              ]) &&
+              request.resource.data.declinedParticipantIds.size() ==
+                resource.data.declinedParticipantIds.size() +
+                  (request.auth.uid in resource.data.declinedParticipantIds ? 0 : 1) &&
+              request.resource.data.acceptedAt == resource.data.acceptedAt &&
+              request.resource.data.updatedAt == request.time
+            )
+          );
+      }
+
       allow read: if request.auth != null &&
         (request.auth.uid == resource.data.callerId ||
          request.auth.uid == resource.data.receiverId ||
-         request.auth.uid in resource.data.participants);
+         request.auth.uid in resource.data.participants ||
+         request.auth.uid in resource.data.receiverIds);
 
       allow create: if request.auth != null &&
         request.auth.uid == request.resource.data.callerId &&
-        request.resource.data.callerId != request.resource.data.receiverId &&
         request.resource.data.status == 'ringing' &&
         request.resource.data.participants is list &&
-        request.resource.data.participants.size() == 2 &&
         request.resource.data.callerId in request.resource.data.participants &&
-        request.resource.data.receiverId in request.resource.data.participants &&
-        request.resource.data.roomName == 'call_' + callId;
+        request.resource.data.receiverIds is list &&
+        request.resource.data.receiverIds.size() > 0 &&
+        !(request.auth.uid in request.resource.data.receiverIds) &&
+        request.resource.data.roomName == 'call_' + callId &&
+        (
+          (
+            request.resource.data.isGroupCall == true &&
+            request.resource.data.participants.size() ==
+              request.resource.data.receiverIds.size() + 1 &&
+            request.resource.data.participants.hasAll(
+              request.resource.data.receiverIds
+            ) &&
+            validGroupCall()
+          ) ||
+          (
+            request.resource.data.isGroupCall == false &&
+            request.resource.data.callerId != request.resource.data.receiverId &&
+            request.resource.data.receiverIds.size() == 1 &&
+            request.resource.data.receiverId in request.resource.data.participants &&
+            request.resource.data.participants.size() == 2
+          )
+        );
 
       allow update: if request.auth != null &&
         (request.auth.uid == resource.data.callerId ||
@@ -92,11 +184,15 @@ service cloud.firestore {
          request.auth.uid in resource.data.participants) &&
         request.resource.data.callerId == resource.data.callerId &&
         request.resource.data.receiverId == resource.data.receiverId &&
+        request.resource.data.receiverIds == resource.data.receiverIds &&
         request.resource.data.conversationId == resource.data.conversationId &&
+        request.resource.data.groupId == resource.data.groupId &&
+        request.resource.data.isGroupCall == resource.data.isGroupCall &&
         request.resource.data.roomName == resource.data.roomName &&
         request.resource.data.callType == resource.data.callType &&
         request.resource.data.participants == resource.data.participants &&
         (
+          validGroupInvitationUpdate() ||
           (resource.data.status == 'ringing' &&
            request.auth.uid == resource.data.callerId &&
            request.resource.data.status == 'cancelled') ||
@@ -104,7 +200,9 @@ service cloud.firestore {
            request.auth.uid == resource.data.receiverId &&
            request.resource.data.status in ['accepted', 'rejected']) ||
           (resource.data.status in ['ringing', 'accepted'] &&
-           request.resource.data.status == 'ended')
+           request.resource.data.status == 'ended' &&
+           (!resource.data.isGroupCall ||
+            request.auth.uid == resource.data.callerId))
         );
     }
   }

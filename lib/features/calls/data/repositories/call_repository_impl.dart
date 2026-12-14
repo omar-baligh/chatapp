@@ -25,6 +25,8 @@ class CallRepositoryImpl implements CallRepository {
     String? receiverPhoto,
     required String conversationId,
     required CallType callType,
+    List<String> receiverIds = const [],
+    String? groupId,
   }) async {
     final currentUser = _auth.currentUser;
     if (currentUser == null) {
@@ -32,6 +34,16 @@ class CallRepositoryImpl implements CallRepository {
     }
 
     final String callerId = currentUser.uid;
+    final isGroupCall = groupId != null;
+    final recipients = isGroupCall
+        ? receiverIds
+              .where((id) => id.isNotEmpty && id != callerId)
+              .toSet()
+              .toList()
+        : [receiverId];
+    if (recipients.isEmpty) {
+      throw Exception('A call needs at least one recipient.');
+    }
     final String callerName = currentUser.displayName?.trim().isNotEmpty == true
         ? currentUser.displayName!.trim()
         : (currentUser.email?.split('@').first ?? 'User');
@@ -44,8 +56,11 @@ class CallRepositoryImpl implements CallRepository {
     final CallModel callModel = CallModel(
       callId: callId,
       callerId: callerId,
-      receiverId: receiverId,
+      receiverId: isGroupCall ? '' : receiverId,
+      receiverIds: recipients,
       conversationId: conversationId,
+      groupId: groupId,
+      isGroupCall: isGroupCall,
       roomName: roomName,
       callType: callType,
       status: CallStatus.ringing,
@@ -55,7 +70,7 @@ class CallRepositoryImpl implements CallRepository {
       callerPhoto: callerPhoto,
       receiverName: receiverName,
       receiverPhoto: receiverPhoto,
-      participants: [callerId, receiverId],
+      participants: {callerId, ...recipients}.toList(),
     );
 
     return await _callRemoteDataSource.createCallRecord(callModel);

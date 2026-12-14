@@ -10,12 +10,16 @@ class StartAudioCall extends CallEvent {
   final String receiverName;
   final String? receiverPhoto;
   final String conversationId;
+  final List<String> receiverIds;
+  final String? groupId;
 
   const StartAudioCall({
     required this.receiverId,
     required this.receiverName,
     this.receiverPhoto,
     required this.conversationId,
+    this.receiverIds = const [],
+    this.groupId,
   });
 }
 
@@ -24,12 +28,16 @@ class StartVideoCall extends CallEvent {
   final String receiverName;
   final String? receiverPhoto;
   final String conversationId;
+  final List<String> receiverIds;
+  final String? groupId;
 
   const StartVideoCall({
     required this.receiverId,
     required this.receiverName,
     this.receiverPhoto,
     required this.conversationId,
+    this.receiverIds = const [],
+    this.groupId,
   });
 }
 

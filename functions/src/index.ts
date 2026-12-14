@@ -157,21 +157,21 @@ export const notifyOnIncomingCall = onDocumentCreated(
     const call = event.data?.data();
     if (!call || call.status !== "ringing") return;
 
-    const receiverId =
-      typeof call.receiverId === "string" ? call.receiverId : "";
-    if (!receiverId) return;
-
-    const userSnapshot = await firestore.collection("Users").doc(receiverId).get();
-    const tokenValue: unknown = userSnapshot.data()?.fcmTokens;
-    if (!Array.isArray(tokenValue)) return;
-
-    const tokens = [...new Set(
-      tokenValue.filter(
-        (token): token is string =>
-          typeof token === "string" && token.length > 0,
-      ),
-    )];
-    if (tokens.length === 0) return;
+    const callerId =
+      typeof call.callerId === "string" ? call.callerId : "";
+    const receiverIds: string[] = call.isGroupCall === true
+      ? Array.isArray(call.receiverIds)
+        ? [...new Set(
+            call.receiverIds.filter(
+              (uid): uid is string =>
+                typeof uid === "string" && uid.length > 0 && uid !== callerId,
+            ),
+          )]
+        : []
+      : typeof call.receiverId === "string" && call.receiverId.length > 0
+        ? [call.receiverId]
+        : [];
+    if (receiverIds.length === 0) return;
 
     const callerName =
       typeof call.callerName === "string" && call.callerName.trim()
@@ -179,65 +179,89 @@ export const notifyOnIncomingCall = onDocumentCreated(
         : "Someone";
     const callType =
       call.callType === "video" ? "video" : "audio";
+    const groupName =
+      typeof call.receiverName === "string" && call.receiverName.trim()
+        ? call.receiverName.trim()
+        : "Group";
+    const notificationTitle = call.isGroupCall === true
+      ? `Incoming ${callType} group call`
+      : `Incoming ${callType} call`;
+    const notificationBody = call.isGroupCall === true
+      ? `${callerName} · ${groupName}`
+      : callerName;
 
-    for (let offset = 0; offset < tokens.length; offset += 500) {
-      const tokenBatch = tokens.slice(offset, offset + 500);
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: tokenBatch,
-        notification: {
-          title: `Incoming ${callType} call`,
-          body: callerName,
-        },
-        data: {
-          type: "incoming_call",
-          callId: event.params.callId,
-          callerId: typeof call.callerId === "string" ? call.callerId : "",
-          callType,
-          conversationId:
-            typeof call.conversationId === "string"
-              ? call.conversationId
-              : "",
-        },
-        android: {
-          priority: "high",
+    for (const receiverId of receiverIds) {
+      const userSnapshot = await firestore.collection("Users").doc(receiverId).get();
+      const tokenValue: unknown = userSnapshot.data()?.fcmTokens;
+      if (!Array.isArray(tokenValue)) continue;
+
+      const tokens = [...new Set(
+        tokenValue.filter(
+          (token): token is string =>
+            typeof token === "string" && token.length > 0,
+        ),
+      )];
+      if (tokens.length === 0) continue;
+
+      for (let offset = 0; offset < tokens.length; offset += 500) {
+        const tokenBatch = tokens.slice(offset, offset + 500);
+        const response = await getMessaging().sendEachForMulticast({
+          tokens: tokenBatch,
           notification: {
-            channelId: "fcm_default_channel",
+            title: notificationTitle,
+            body: notificationBody,
           },
-        },
-        apns: {
-          headers: { "apns-priority": "10" },
-          payload: {
-            aps: {
-              alert: {
-                title: `Incoming ${callType} call`,
-                body: callerName,
-              },
-              sound: "default",
+          data: {
+            type: "incoming_call",
+            callId: event.params.callId,
+            callerId,
+            callType,
+            conversationId:
+              typeof call.conversationId === "string"
+                ? call.conversationId
+                : "",
+          },
+          android: {
+            priority: "high",
+            notification: {
+              channelId: "fcm_default_channel",
             },
           },
-        },
-      });
-
-      const expiredTokens: string[] = [];
-      response.responses.forEach((result, index) => {
-        if (result.success) return;
-        if (
-          result.error?.code ===
-          "messaging/registration-token-not-registered"
-        ) {
-          expiredTokens.push(tokenBatch[index]);
-        } else {
-          console.error(
-            `Unable to send call notification to ${receiverId}:`,
-            result.error,
-          );
-        }
-      });
-
-      if (expiredTokens.length > 0) {
-        await userSnapshot.ref.update({
-          fcmTokens: FieldValue.arrayRemove(...expiredTokens),
+          apns: {
+            headers: { "apns-priority": "10" },
+            payload: {
+              aps: {
+                alert: {
+                  title: notificationTitle,
+                  body: notificationBody,
+                },
+                sound: "default",
+              },
+            },
+          },
         });
+
+        const expiredTokens: string[] = [];
+        response.responses.forEach((result, index) => {
+          if (result.success) return;
+          if (
+            result.error?.code ===
+            "messaging/registration-token-not-registered"
+          ) {
+            expiredTokens.push(tokenBatch[index]);
+          } else {
+            console.error(
+              `Unable to send call notification to ${receiverId}:`,
+              result.error,
+            );
+          }
+        });
+
+        if (expiredTokens.length > 0) {
+          await userSnapshot.ref.update({
+            fcmTokens: FieldValue.arrayRemove(...expiredTokens),
+          });
+        }
       }
     }
   },

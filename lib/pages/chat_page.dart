@@ -123,17 +123,6 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _startCall(bool video) async {
-    if (widget.isGroupChat) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Calling is currently supported for direct chats only.',
-          ),
-        ),
-      );
-      return;
-    }
-
     final permissions = video
         ? <Permission>[Permission.microphone, Permission.camera]
         : <Permission>[Permission.microphone];
@@ -152,20 +141,72 @@ class _ChatPageState extends State<ChatPage> {
 
     if (!mounted) return;
     final callerId = _authService.getCurrentUser()?.uid ?? '';
-    final ids = [callerId, widget.receiverID]..sort();
-    final conversationId = ids.join('_');
+    final String receiverId;
+    final String receiverName;
+    final String conversationId;
+    final String? groupId;
+    final List<String> receiverIds;
+    if (widget.isGroupChat) {
+      final groupIdValue = widget.chatRoomID!;
+      try {
+        final groupSnapshot = await FirebaseFirestore.instance
+            .collection('chat_rooms')
+            .doc(groupIdValue)
+            .get();
+        final group = groupSnapshot.data();
+        final members = List<String>.from(group?['participants'] ?? const []);
+        if (!groupSnapshot.exists ||
+            group?['type'] != 'group' ||
+            !members.contains(callerId)) {
+          throw Exception('You are not a member of this group.');
+        }
+        receiverIds = members.where((id) => id != callerId).toSet().toList();
+        if (receiverIds.isEmpty) {
+          throw Exception('Add another member before starting a group call.');
+        }
+        receiverId = '';
+        receiverName =
+            (group?['groupName'] as String?)?.trim().isNotEmpty == true
+            ? (group?['groupName'] as String).trim()
+            : 'Group';
+        conversationId = groupIdValue;
+        groupId = groupIdValue;
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(error.toString().replaceFirst('Exception: ', '')),
+            ),
+          );
+        }
+        return;
+      }
+    } else {
+      final ids = [callerId, widget.receiverID]..sort();
+      receiverId = widget.receiverID;
+      receiverName = widget.receiverName;
+      conversationId = ids.join('_');
+      groupId = null;
+      receiverIds = const [];
+    }
+
+    if (!mounted) return;
     final bloc = context.read<CallBloc>();
     bloc.add(
       video
           ? StartVideoCall(
-              receiverId: widget.receiverID,
-              receiverName: widget.receiverName,
+              receiverId: receiverId,
+              receiverName: receiverName,
               conversationId: conversationId,
+              receiverIds: receiverIds,
+              groupId: groupId,
             )
           : StartAudioCall(
-              receiverId: widget.receiverID,
-              receiverName: widget.receiverName,
+              receiverId: receiverId,
+              receiverName: receiverName,
               conversationId: conversationId,
+              receiverIds: receiverIds,
+              groupId: groupId,
             ),
     );
   }
@@ -362,6 +403,20 @@ class _ChatPageState extends State<ChatPage> {
                       icon: const Icon(Icons.person_add_alt_1),
                       color: _accentColor,
                       tooltip: 'Add people',
+                    ),
+                  if (widget.isGroupChat)
+                    IconButton(
+                      onPressed: () => _startCall(false),
+                      icon: const Icon(Icons.call_outlined),
+                      color: _accentColor,
+                      tooltip: 'Start group audio call',
+                    ),
+                  if (widget.isGroupChat)
+                    IconButton(
+                      onPressed: () => _startCall(true),
+                      icon: const Icon(Icons.videocam_outlined),
+                      color: _accentColor,
+                      tooltip: 'Start group video call',
                     ),
                   if (!widget.isGroupChat)
                     IconButton(

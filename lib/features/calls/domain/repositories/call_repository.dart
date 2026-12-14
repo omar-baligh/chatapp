@@ -9,6 +9,8 @@ abstract class CallRepository {
     String? receiverPhoto,
     required String conversationId,
     required CallType callType,
+    List<String> receiverIds = const [],
+    String? groupId,
   });
 
   Future<void> acceptCall(String callId);

@@ -1,5 +1,17 @@
 {
   "projects": {
     "default": "chatapp1-a4709"
+  },
+  "targets": {
+    "chatapp1-a4709": {
+      "hosting": {
+        "main": [
+          "freindz"
+        ],
+        "backup": [
+          "chatapp1-a4709"
+        ]
+      }
+    }
   }
 }
